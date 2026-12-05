@@ -87,6 +87,26 @@ describe('HelpScoutClient', () => {
     nock.cleanAll();
   });
 
+  describe('refused writes', () => {
+    it('rejects when Help Scout answers a write with 403, instead of reporting success', async () => {
+      process.env.HELPSCOUT_CLIENT_ID = 'test-client-id';
+      process.env.HELPSCOUT_CLIENT_SECRET = 'test-client-secret';
+      process.env.HELPSCOUT_BASE_URL = `${baseURL}/`;
+
+      nock('https://api.helpscout.net')
+        .post('/v2/oauth2/token')
+        .reply(200, { access_token: 'token', token_type: 'Bearer', expires_in: 3600 });
+      nock(baseURL)
+        .post('/conversations/1/reply')
+        .reply(403, { message: 'Sending is not allowed' });
+
+      const client = new HelpScoutClient();
+
+      await expect(client.postWithResponse('/conversations/1/reply', { text: 'x', draft: false }))
+        .rejects.toMatchObject({ code: 'UNAUTHORIZED', message: 'Access forbidden: Sending is not allowed' });
+    });
+  });
+
   describe('authentication', () => {
     it('should use OAuth2 Client Credentials flow', async () => {
       process.env.HELPSCOUT_CLIENT_ID = 'test-client-id';
@@ -282,7 +302,7 @@ describe('HelpScoutClient', () => {
 
       expect(transformedError).toMatchObject({
         code: 'UPSTREAM_ERROR',
-        message: 'Help Scout API server error (500). The service is temporarily unavailable.'
+        message: 'Help Scout API server error (500): Internal Server Error'
       });
     }, 15000);
   });

@@ -21,12 +21,11 @@ export class HelpScoutDocsClient {
             retries: 3,
             retryDelay: 1000, // 1 second
             maxRetryDelay: 10000, // 10 seconds
+            // The response interceptor rejects with an ApiError, so decide on its code: retry outages
+            // and rate limits, never a request Help Scout refused (the Docs key does not expire).
             retryCondition: (error) => {
-                // Retry on network errors, timeouts, and 5xx responses
-                return !error.response ||
-                    error.code === 'ECONNABORTED' ||
-                    (error.response.status >= 500 && error.response.status < 600) ||
-                    error.response.status === 429; // Rate limits
+                const code = error.code;
+                return code === 'UPSTREAM_ERROR' || code === 'RATE_LIMIT';
             }
         };
         // Merge default pool config with any custom settings
@@ -54,7 +53,8 @@ export class HelpScoutDocsClient {
             httpsAgent: this.httpsAgent,
             // Additional connection optimizations
             maxRedirects: 5,
-            validateStatus: (status) => status < 500, // Don't throw on 4xx errors, handle them in transformError
+            // 4xx must reject: a refused write was reported to callers as a success.
+            validateStatus: (status) => status >= 200 && status < 300,
         });
         this.setupInterceptors();
         logger.info('Help Scout Docs HTTP connection pool initialized', {
@@ -90,8 +90,9 @@ export class HelpScoutDocsClient {
                     break;
                 }
                 // Handle rate limits specially
-                if (lastError.response?.status === 429) {
-                    const retryAfter = parseInt(lastError.response.headers['retry-after'] || '60', 10) * 1000;
+                const rateLimit = lastError;
+                if (rateLimit.code === 'RATE_LIMIT') {
+                    const retryAfter = (rateLimit.retryAfter ?? 60) * 1000;
                     const delay = Math.min(retryAfter, retryConfig.maxRetryDelay);
                     logger.warn('Docs API rate limit hit, waiting before retry', {
                         attempt: attempt + 1,

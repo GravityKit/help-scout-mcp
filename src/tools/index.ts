@@ -2204,10 +2204,10 @@ export class ToolHandler {
           type: 'text',
           text: JSON.stringify({
             error: 'Published replies are disabled',
-            message: 'Sending non-draft replies requires HELPSCOUT_ALLOW_SEND_REPLY=true in the environment. This is a safety measure to prevent accidental sends. Draft replies are always allowed.',
-            suggestion: 'Either set draft=true (default) to create a draft, or set the HELPSCOUT_ALLOW_SEND_REPLY=true environment variable to enable sending.',
+            message: 'Sending is switched off here (HELPSCOUT_ALLOW_SEND_REPLY is not true). Create a draft (draft=true, the default); a person reviews it and presses Send in Help Scout.',
           }, null, 2),
         }],
+        isError: true,
       };
     }
 

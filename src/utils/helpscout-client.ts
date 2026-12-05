@@ -61,6 +61,12 @@ export interface PaginatedResponse<T> {
   };
 }
 
+/** The "message" a JSON error body carries, if any (Help Scout and proxies in front of it send one). */
+function responseMessage(error: AxiosError): string {
+  const message = (error.response?.data as { message?: unknown } | undefined)?.message;
+  return typeof message === 'string' ? message : '';
+}
+
 export class HelpScoutClient {
   private client: AxiosInstance;
   private accessToken: string | null = null;
@@ -72,12 +78,13 @@ export class HelpScoutClient {
     retries: 3,
     retryDelay: 1000, // 1 second
     maxRetryDelay: 10000, // 10 seconds
+    // The response interceptor rejects with an ApiError, so decide on its code: retry outages,
+    // rate limits and an expired sign-in, never a request Help Scout refused.
     retryCondition: (error: AxiosError) => {
-      // Retry on network errors, timeouts, and 5xx responses
-      return !error.response || 
-             error.code === 'ECONNABORTED' ||
-             (error.response.status >= 500 && error.response.status < 600) ||
-             error.response.status === 429; // Rate limits
+      const apiError = error as unknown as Partial<ApiError>;
+      return apiError.code === 'UPSTREAM_ERROR'
+        || apiError.code === 'RATE_LIMIT'
+        || (apiError.code === 'UNAUTHORIZED' && apiError.details?.statusCode === 401);
     }
   };
 
@@ -110,7 +117,8 @@ export class HelpScoutClient {
       httpsAgent: this.httpsAgent,
       // Additional connection optimizations
       maxRedirects: 5,
-      validateStatus: (status) => status < 500, // Don't throw on 4xx errors, handle them in transformError
+      // 4xx must reject: a refused write was reported to callers as a success.
+      validateStatus: (status) => status >= 200 && status < 300,
     });
 
     this.setupInterceptors();
@@ -157,8 +165,9 @@ export class HelpScoutClient {
         }
         
         // Handle rate limits specially
-        if (lastError.response?.status === 429) {
-          const retryAfter = parseInt(lastError.response.headers['retry-after'] || '60', 10) * 1000;
+        const rateLimited = (lastError as unknown as Partial<ApiError>).code === 'RATE_LIMIT';
+        if (rateLimited) {
+          const retryAfter = ((lastError as unknown as Partial<ApiError>).retryAfter ?? 60) * 1000;
           const delay = Math.min(retryAfter, retryConfig.maxRetryDelay);
           
           logger.warn('Rate limit hit, waiting before retry', {
@@ -305,18 +314,23 @@ export class HelpScoutClient {
         message: 'Help Scout authentication failed. Please check your API credentials.',
         details: {
           requestId,
+          statusCode: 401,
           suggestion: 'Verify HELPSCOUT_APP_ID and HELPSCOUT_APP_SECRET are valid',
         },
       };
     }
 
     if (error.response?.status === 403) {
+      const reason = responseMessage(error);
       return {
         code: 'UNAUTHORIZED',
-        message: 'Access forbidden. Insufficient permissions for this Help Scout resource.',
+        message: reason
+          ? `Access forbidden: ${reason}`
+          : 'Access forbidden. Insufficient permissions for this Help Scout resource.',
         details: {
           requestId,
-          suggestion: 'Check if your OAuth2 app has access to this mailbox or resource',
+          statusCode: 403,
+          ...(reason ? {} : { suggestion: 'Check if your OAuth2 app has access to this mailbox or resource' }),
         },
       };
     }
@@ -386,7 +400,9 @@ export class HelpScoutClient {
     if (error.response?.status && error.response.status >= 500) {
       return {
         code: 'UPSTREAM_ERROR',
-        message: `Help Scout API server error (${error.response.status}). The service is temporarily unavailable.`,
+        message: responseMessage(error)
+          ? `Help Scout API server error (${error.response.status}): ${responseMessage(error)}`
+          : `Help Scout API server error (${error.response.status}). The service is temporarily unavailable.`,
         details: {
           requestId,
           statusCode: error.response.status,
