@@ -129,7 +129,10 @@ export declare class ToolHandler {
      * Update a conversation's subject, status, assignee, tags, or custom fields.
      *
      * Help Scout uses three separate endpoints:
-     * - PATCH /conversations/{id} with JSONPatch for subject, status, assignTo
+     * - PATCH /conversations/{id} for subject, status, assignTo. The body is a
+     *   single patch operation object; Help Scout rejects a JSON Patch array
+     *   with 400 "Error parsing request body into JSON", so each operation is
+     *   sent as its own request.
      * - PUT /conversations/{id}/tags for tags (replaces all)
      * - PUT /conversations/{id}/fields for custom fields (replaces all)
      */

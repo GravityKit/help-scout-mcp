@@ -1716,7 +1716,10 @@ export class ToolHandler {
      * Update a conversation's subject, status, assignee, tags, or custom fields.
      *
      * Help Scout uses three separate endpoints:
-     * - PATCH /conversations/{id} with JSONPatch for subject, status, assignTo
+     * - PATCH /conversations/{id} for subject, status, assignTo. The body is a
+     *   single patch operation object; Help Scout rejects a JSON Patch array
+     *   with 400 "Error parsing request body into JSON", so each operation is
+     *   sent as its own request.
      * - PUT /conversations/{id}/tags for tags (replaces all)
      * - PUT /conversations/{id}/fields for custom fields (replaces all)
      */
@@ -1724,7 +1727,7 @@ export class ToolHandler {
         const input = UpdateConversationInputSchema.parse(args);
         const updatedFields = [];
         const convId = input.conversationId;
-        // 1. Build JSONPatch operations for conversation-level fields
+        // 1. Build patch operations for conversation-level fields
         const patchOps = [];
         if (input.subject !== undefined) {
             patchOps.push({ op: 'replace', path: '/subject', value: input.subject });
@@ -1743,9 +1746,9 @@ export class ToolHandler {
             }
             updatedFields.push('assignTo');
         }
-        // Execute JSONPatch if there are any operations
-        if (patchOps.length > 0) {
-            await helpScoutClient.patch(`/conversations/${convId}`, patchOps);
+        // Help Scout takes one operation object per PATCH request
+        for (const patchOp of patchOps) {
+            await helpScoutClient.patch(`/conversations/${convId}`, patchOp);
         }
         // 2. Update tags via separate PUT endpoint
         if (input.tags !== undefined) {
