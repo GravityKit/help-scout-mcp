@@ -2418,11 +2418,9 @@ describe('ToolHandler', () => {
       expect(toolNames).toContain('updateConversation');
     });
 
-    it('should update status via JSONPatch', async () => {
+    it('should update status with a single patch operation object', async () => {
       nock(baseURL)
-        .patch('/conversations/12345', (body: any) => {
-          return Array.isArray(body) && body[0].op === 'replace' && body[0].path === '/status' && body[0].value === 'closed';
-        })
+        .patch('/conversations/12345', { op: 'replace', path: '/status', value: 'closed' })
         .reply(204);
 
       nock(baseURL)
@@ -2505,11 +2503,9 @@ describe('ToolHandler', () => {
       expect(response.updated).toContain('customFields');
     });
 
-    it('should handle multiple updates (JSONPatch + tags)', async () => {
+    it('should handle multiple updates (patch + tags)', async () => {
       nock(baseURL)
-        .patch('/conversations/12345', (body: any) => {
-          return Array.isArray(body) && body.length === 1 && body[0].path === '/subject';
-        })
+        .patch('/conversations/12345', { op: 'replace', path: '/subject', value: 'New Subject' })
         .reply(204);
 
       nock(baseURL)
@@ -2543,9 +2539,7 @@ describe('ToolHandler', () => {
 
     it('should unassign with null assignTo', async () => {
       nock(baseURL)
-        .patch('/conversations/12345', (body: any) => {
-          return Array.isArray(body) && body[0].op === 'remove' && body[0].path === '/assignTo';
-        })
+        .patch('/conversations/12345', { op: 'remove', path: '/assignTo' })
         .reply(204);
 
       nock(baseURL)
@@ -2569,6 +2563,47 @@ describe('ToolHandler', () => {
       const textContent = result.content[0] as { type: 'text'; text: string };
       const response = JSON.parse(textContent.text);
       expect(response.updated).toContain('assignTo');
+    });
+
+    it('should send each field as its own patch request', async () => {
+      const status = nock(baseURL)
+        .patch('/conversations/12345', { op: 'replace', path: '/status', value: 'active' })
+        .reply(204);
+      const assignee = nock(baseURL)
+        .patch('/conversations/12345', { op: 'replace', path: '/assignTo', value: 42 })
+        .reply(204);
+
+      nock(baseURL)
+        .get('/conversations/12345')
+        .reply(200, mockUpdatedConversation);
+
+      const result = await toolHandler.callTool({
+        method: 'tools/call',
+        params: {
+          name: 'updateConversation',
+          arguments: { conversationId: '12345', status: 'active', assignTo: 42 },
+        },
+      });
+
+      expect(result.isError).toBeUndefined();
+      expect(status.isDone()).toBe(true);
+      expect(assignee.isDone()).toBe(true);
+    });
+
+    it('should report an error when Help Scout rejects the patch', async () => {
+      nock(baseURL)
+        .patch('/conversations/12345')
+        .reply(400, { message: 'Error parsing request body into JSON', _embedded: { errors: [] } });
+
+      const result = await toolHandler.callTool({
+        method: 'tools/call',
+        params: {
+          name: 'updateConversation',
+          arguments: { conversationId: '12345', assignTo: null },
+        },
+      });
+
+      expect(result.isError).toBe(true);
     });
   });
 
